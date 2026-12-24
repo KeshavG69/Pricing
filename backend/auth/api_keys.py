@@ -6,8 +6,11 @@ bound to ONE organization (the one the user was in when they made it), so switch
 in the browser never moves an integration's work or billing. It can be revoked at any time.
 
 A key is deliberately weaker than a login: it reaches only the routes in ALLOWED below (upload a
-solicitation, read its status and result, export it, read billing status). It can never charge
-a card on request, manage members or settings, delete anything, or create another key.
+solicitation, read its status and result, buy advanced analysis for it, export it, read billing
+status). The only money it can spend is what a person spends from the proposal page: the basic
+price on upload and the advanced price on one of its organisation's own proposals, each once.
+It can never charge an arbitrary amount, manage members or settings, delete anything, or
+create another key.
 """
 from __future__ import annotations
 
@@ -34,6 +37,7 @@ ALLOWED: tuple[tuple[str, re.Pattern], ...] = tuple((m, re.compile(p)) for m, p 
     ("GET", rf"^/api/proposals/{_ID}$"),
     ("GET", rf"^/api/proposals/{_ID}/status$"),
     ("GET", rf"^/api/proposals/{_ID}/summary$"),
+    ("POST", rf"^/api/proposals/{_ID}/advanced$"),
     ("GET", rf"^/api/excel/generate-from-proposal/{_ID}$"),
 ))
 

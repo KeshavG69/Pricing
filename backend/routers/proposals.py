@@ -2139,6 +2139,61 @@ async def refresh_position_wage_data(
 
 # ─── Priced result, as numbers ─────────────────────────────────────────
 
+@router.post("/{proposal_id}/advanced")
+async def buy_advanced_analysis(proposal_id: str, current_user: dict = Depends(get_current_user)):
+    """
+    Advanced analysis for a proposal, without the browser: charge the advanced price and mark
+    the proposal advanced, which is what unlocks the Excel workbook
+    (GET /api/excel/generate-from-proposal/{id}). For another application (Collecct) working
+    with an API key. Subcontractors are skipped, as "Skip" does in the browser.
+
+    Safe to call twice: a proposal already charged is not charged again (the billing record,
+    and Stripe's idempotency key per proposal and charge type). The first, free proposal of an
+    organisation gets it free, as in the browser.
+    """
+    from routers.billing import ChargeRequest, charge_for_proposal
+    from utils.organizations import get_organization_crud
+
+    try:
+        prop_oid = ObjectId(proposal_id)
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid proposal ID format")
+
+    crud = await get_crud()
+    proposal = crud.get_by_id(prop_oid)
+    if not proposal:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proposal not found")
+    if not can_access_proposal(proposal, current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to this proposal")
+    if proposal.get("status") != "completed":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This proposal is still being priced. Try again when it is complete.")
+    if proposal.get("billing_status") in ("unpaid", "failed"):
+        raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                            detail="Payment for the proposal itself is required before advanced analysis.")
+
+    # The same charge the proposal page makes, with the same rules (free first proposal, no
+    # second charge, 402 when there is no card or the card is declined).
+    paid = await charge_for_proposal(ChargeRequest(proposal_id=proposal_id, charge_type="advanced"), current_user)
+
+    changes = {"spreadsheet_data.advanced_mode": True, "spreadsheet_data.subcontractor_configured": True,
+               "updated_at": datetime.utcnow()}
+    # An upload starts as "TBD"; only the browser ever replaced it with the organisation's name,
+    # so a workbook fetched without the browser would have carried "TBD" as the prime.
+    if (proposal.get("prime_contractor_name") or "TBD").strip().upper() == "TBD":
+        org = await asyncio.to_thread(get_organization_crud().get_by_id, current_user["organization_id"])
+        if org and org.get("name"):
+            changes["prime_contractor_name"] = org["name"]
+    await asyncio.to_thread(crud.collection.update_one, {"_id": prop_oid}, {"$set": changes})
+
+    return {
+        "advanced": True,
+        "already_charged": bool(paid.get("already_charged")),
+        "free": bool(paid.get("free_proposal")),
+        "amount_cents": paid.get("amount_cents"),
+    }
+
+
 @router.get("/{proposal_id}/summary")
 async def get_proposal_summary(proposal_id: str, current_user: dict = Depends(get_current_user)):
     """
