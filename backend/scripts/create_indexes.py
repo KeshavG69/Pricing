@@ -510,6 +510,13 @@ def create_indexes():
         print("   ⚠ Already exists: conversation_id + paused_run_id")
 
     # =====================================================================
+    # API KEYS (another application acting for a user)
+    # =====================================================================
+    api_keys = db["api_keys"]
+    safe_create_index(api_keys, "key_hash", "api_key_hash_unique", unique=True)
+    safe_create_index(api_keys, [("user_id", ASCENDING), ("organization_id", ASCENDING)], "api_keys_by_owner")
+
+    # =====================================================================
     # SUMMARY
     # =====================================================================
     print("\n" + "=" * 60)

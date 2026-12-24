@@ -10,6 +10,7 @@ import { User, Lock, Mail, CheckCircle2, Trash2 } from 'lucide-react';
 import { useToast } from '@/lib/hooks/useToast';
 import { authApi } from '@/lib/api/auth';
 import AccountDeletionModal from '@/components/settings/AccountDeletionModal';
+import ApiKeysCard from '@/components/settings/ApiKeysCard';
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -285,6 +286,9 @@ export default function SettingsPage() {
             </form>
           </CardContent>
         </Card>
+
+        {/* Keys for connecting Collecct */}
+        <ApiKeysCard />
 
         {/* Danger Zone */}
         <Card className="border-red-200 bg-red-50/50">

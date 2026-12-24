@@ -267,7 +267,9 @@ async def get_billing_status(current_user: dict = Depends(get_current_user)):
         "is_admin": current_user.get("role") == "admin",
         "stripe_configured": stripe_service.is_configured,
         "free_proposal_available": free_proposal_available,
-        "proposal_count": proposal_count
+        "proposal_count": proposal_count,
+        # What the next proposal will cost, so a connected application can say so before it uploads.
+        "basic_price_cents": stripe_service.get_price(ChargeType.BASIC),
     }
 
 

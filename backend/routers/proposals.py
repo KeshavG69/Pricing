@@ -2135,3 +2135,70 @@ async def refresh_position_wage_data(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to refresh wage data: {str(e)}"
         )
+
+
+# ─── Priced result, as numbers ─────────────────────────────────────────
+
+@router.get("/{proposal_id}/summary")
+async def get_proposal_summary(proposal_id: str, current_user: dict = Depends(get_current_user)):
+    """
+    The computed price of a proposal as JSON: grand total, the total per period, and each
+    position's cost. For another application (Collecct) that needs the numbers themselves:
+    the Excel export holds formulas, not values, and total_cost on the proposal is only set
+    when someone saves it in the browser. Same maths as the Excel export
+    (utils/proposal_context_builder.py), rebuilt on every call.
+
+    Same access rule and the same payment rule as GET /{proposal_id}.
+    """
+    from utils.proposal_context_builder import build_proposal_context
+
+    try:
+        prop_oid = ObjectId(proposal_id)
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid proposal ID format")
+
+    crud = await get_crud()
+    proposal = crud.get_by_id(prop_oid)
+    if not proposal:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proposal not found")
+    proposal = crud.check_for_timeout(proposal)
+    if not can_access_proposal(proposal, current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to this proposal")
+
+    base = {
+        "id": str(proposal["_id"]),
+        "name": proposal.get("name"),
+        "solicitation_number": proposal.get("solicitation_number"),
+        "status": proposal.get("status"),
+        "billing_status": proposal.get("billing_status"),
+    }
+    if proposal.get("status") != "completed":
+        return {**base, "ready": False}
+    if proposal.get("billing_status") in ("unpaid", "failed"):
+        raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                            detail="Payment is required before this proposal's price can be read.")
+
+    ctx = build_proposal_context(serialize_proposal(proposal))
+    positions = ctx.get("positions") or []
+    # Staffing the parser had to invent (the document named no positions) is a price to
+    # review, not to rely on: say so, so the caller can warn the person.
+    invented = [p.get("labor_category") for p in ((proposal.get("spreadsheet_data") or {}).get("positions") or [])
+                if (p.get("data_source") or "document") != "document"]
+    return {
+        **base,
+        "ready": True,
+        "naics_code": proposal.get("naics_code"),
+        "agency": proposal.get("agency"),
+        "wage_source": proposal.get("wage_source"),
+        "periods": (ctx.get("proposal") or {}).get("periods"),
+        "total_years": (ctx.get("proposal") or {}).get("total_years"),
+        "totals": ctx.get("totals") or {},
+        "by_year": ctx.get("by_year") or {},
+        "rates": ctx.get("rates") or {},
+        "position_count": len(positions),
+        "positions": [{k: p.get(k) for k in ("labor_category", "location_type", "is_key_position", "soc_code",
+                                             "total_hours", "total_amount", "selected_wage", "work_type")}
+                      for p in positions],
+        "staffing_not_from_document": invented,
+        "price_to_win": proposal.get("price_to_win"),
+    }
