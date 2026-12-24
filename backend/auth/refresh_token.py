@@ -11,11 +11,10 @@ from typing import Optional, Dict, Any
 from app.settings import settings
 
 REFRESH_TOKEN_EXPIRE_DAYS = settings.REFRESH_TOKEN_EXPIRE_DAYS
-SECRET_KEY = settings.SECRET_KEY
-ALGORITHM = settings.ALGORITHM
 from .models import RefreshTokenValidationResult
 from .database import get_mongodb_client
-from jose import jwt, JWTError
+from jose import JWTError
+from .jwt_tokens import encode_jwt, decode_jwt
 
 
 # Helper to get refresh tokens collection
@@ -44,7 +43,7 @@ def create_refresh_token_jwt(user_email: str, token_id: str) -> str:
         "iat": datetime.utcnow(),
         "type": "refresh"
     }
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    encoded_jwt = encode_jwt(to_encode)
     return encoded_jwt
 
 
@@ -110,7 +109,7 @@ async def validate_refresh_token(token: str) -> RefreshTokenValidationResult:
     """
     try:
         # Decode JWT
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = decode_jwt(token)
 
         # Check token type
         if payload.get("type") != "refresh":
@@ -194,7 +193,7 @@ async def rotate_refresh_token(
     """
     # Decode old token to get token_id
     try:
-        payload = jwt.decode(old_token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = decode_jwt(old_token)
         old_token_id = payload.get("jti")
         user_email = payload.get("sub")
 
@@ -235,7 +234,7 @@ async def revoke_refresh_token(token: str) -> bool:
         True if successful, False otherwise
     """
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = decode_jwt(token)
         token_id = payload.get("jti")
 
         collection = _get_refresh_tokens_collection()
@@ -341,7 +340,7 @@ def verify_refresh_token_jwt(token: str) -> Optional[Dict[str, Any]]:
         Token payload if valid, None otherwise
     """
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = decode_jwt(token)
         if payload.get("type") != "refresh":
             return None
         return payload

@@ -15,6 +15,7 @@ from auth.dependencies import get_current_user
 from client.ptw_calculator import compute_bottom_up_ptw, reconcile
 from client.usaspending_client import get_usaspending_client, USASpendingError
 from utils.proposals import get_proposal_crud
+from utils.rate_limit import rate_limit_user
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ def split_multi_year_position(
 # Replaced by /api/proposals/upload and /api/proposals/{id}/status in proposals router
 
 
-@router.post("/recalculate")
+@router.post("/recalculate", dependencies=[Depends(rate_limit_user("recalculate", "60/minute"))])
 async def recalculate_spreadsheet(request: Dict[str, Any]):
     """
     Recalculate spreadsheet values using backend calculator.
@@ -220,7 +221,9 @@ async def recalculate_spreadsheet(request: Dict[str, Any]):
             if selected_wage is not None and selected_wage > 0:
                 base_wage = selected_wage
             else:
-                base_wage = pos.get(f"wage_{percentile}", 0)
+                # None for a GSA position (priced from its contract rate, not a wage) and for
+                # a percentile BLS has no figure for. Such a position is skipped below.
+                base_wage = pos.get(f"wage_{percentile}") or 0
 
             # Build hours per year (convert to string keys for Calculator)
             hours_per_year = {}
@@ -340,7 +343,7 @@ class PTWSuggestRequest(BaseModel):
     )
 
 
-@router.post("/ptw/suggest")
+@router.post("/ptw/suggest", dependencies=[Depends(rate_limit_user("ptw_suggest", "20/minute;300/day"))])
 async def suggest_ptw(
     body: PTWSuggestRequest,
     current_user: dict = Depends(get_current_user),
@@ -389,9 +392,13 @@ async def suggest_ptw(
             ),
         )
 
-    # Pull total contract years from the metadata block populated by processing.py
-    metadata = proposal.get("metadata") or {}
-    total_years = metadata.get("total_years") or 5
+    # Every priced period, extensions included (a 6-month extension is year 6 with
+    # 6 months). metadata.total_years alone counts base + option years and left
+    # the extension out of both the bottom-up cost and the top-down projection.
+    from utils.proposal_context_builder import priced_periods
+    periods = priced_periods(proposal)
+    total_years = len(periods)
+    period_months = [float(p.get("months") or 12) for p in periods]
 
     # Keyword fallback: explicit body.keywords win, otherwise use the
     # scope_keywords the parser extracted from the document. This means the
@@ -427,14 +434,14 @@ async def suggest_ptw(
     # comparable pool. Bottom-up is local Python (no network), so this adds
     # ~ms of latency. If the proposal has no priced positions, bottom_up
     # will be empty and we just skip the size filter.
-    bottom_up = compute_bottom_up_ptw(
-        proposal,
-        total_years=int(total_years),
-        default_rates=org_default_rates,
-    )
-    expected_annual_cost = bottom_up.year_1 if bottom_up.is_usable else None
+    bottom_up = compute_bottom_up_ptw(proposal, default_rates=org_default_rates)
+    # Like with like: a comparable's annual_cost is its whole award amount per
+    # year (the awardee's subs, travel and ODCs included), so compare it to the
+    # proposal's full Base Period price, scaled to 12 months.
+    expected_annual_cost = bottom_up.annual_run_rate if bottom_up.is_usable else None
 
     client = get_usaspending_client()
+    top_down_note: Optional[str] = None
     try:
         suggestion = await client.suggest_ptw(
             naics_code=naics_code,
@@ -442,25 +449,32 @@ async def suggest_ptw(
             total_years=int(total_years),
             keywords=keywords,
             expected_annual_cost=expected_annual_cost,
+            period_months=period_months,
         )
     except USASpendingError as e:
         logger.warning(
             f"PTW suggest failed for proposal {body.proposal_id}: {e.message}"
         )
-        # 404 from upstream means no comparables found; surface as 422 so the
-        # frontend can show "no comparables" instead of a generic 502.
+        # 404 = no past awards of our size. With a usable bottom-up that is an
+        # answer, not an error: anchor on bottom-up and say why there is no
+        # market check. Without one there is nothing to show.
         if e.status_code == 404:
+            if bottom_up.is_usable:
+                suggestion = None
+                top_down_note = e.message
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"No comparable past awards found for NAICS {naics_code} / {agency}. "
+                        "Try broadening the agency or removing keywords."
+                    ),
+                )
+        else:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"No comparable past awards found for NAICS {naics_code} / {agency}. "
-                    "Try broadening the agency or removing keywords."
-                ),
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"USASpending lookup failed: {e.message}",
             )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"USASpending lookup failed: {e.message}",
-        )
     except Exception as e:
         logger.exception(f"Unexpected PTW error for proposal {body.proposal_id}")
         raise HTTPException(
@@ -468,8 +482,8 @@ async def suggest_ptw(
             detail=f"PTW suggestion failed: {e}",
         )
 
-    top_down_dict = suggestion.to_dict()
-    reconciled = reconcile(top_down_dict, bottom_up)
+    top_down_dict = suggestion.to_dict() if suggestion else {}
+    reconciled = reconcile(top_down_dict, bottom_up, top_down_note=top_down_note)
 
     # Response intentionally trimmed to just the reconciliation block + identifying
     # fields. Full top-down comparables list and per-position bottom-up breakdown
@@ -482,4 +496,21 @@ async def suggest_ptw(
         "agency": agency,
         "total_years": int(total_years),
         "reconciliation": reconciled.to_dict(),
+        # What the market check used, so a surprising number can be explained:
+        # how many past awards, of what size, from which search, and why.
+        "top_down": (
+            {
+                "suggested_ptw": top_down_dict.get("suggested_ptw"),
+                "low": top_down_dict.get("low"),
+                "high": top_down_dict.get("high"),
+                "num_comparables": top_down_dict.get("num_comparables"),
+                "methodology": top_down_dict.get("methodology"),
+                "notes": top_down_dict.get("notes") or [],
+                "comparables": [
+                    {k: c.get(k) for k in ("recipient_name", "description", "annual_cost", "url")}
+                    for c in (top_down_dict.get("top_comparables") or [])[:5]
+                ],
+            }
+            if suggestion else {"available": False, "reason": top_down_note}
+        ),
     }
