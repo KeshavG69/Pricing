@@ -64,6 +64,11 @@ def convert_intelligent_output_to_dataframe(intelligent_result: Dict[str, Any]) 
             "location_type": pos.get("location_type", "On-Site"),
             "is_key_position": pos.get("is_key_position", False),
             "is_surge": pos.get("is_surge", False),
+            # Where the position came from: "document" when the solicitation names it,
+            # "generated" or "web_research" when the parser had to estimate the staffing.
+            # Kept on the saved position so a price built on an estimated team can say so
+            # (GET /proposals/{id}/summary counts these in staffing_not_from_document).
+            "data_source": pos.get("data_source") or "document",
             "hours_per_year": pos.get("hours_per_year", {}),
             "ot_hours_per_year": pos.get("ot_hours_per_year", None),
             "base_years": metadata.get("base_years") or 1,
