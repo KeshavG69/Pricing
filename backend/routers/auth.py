@@ -27,6 +27,7 @@ from auth.refresh_token import (
 )
 from auth.google_auth import GoogleAuthService
 from auth.dependencies import get_current_user as get_current_user_from_deps
+from auth.blacklist import add_token_to_blacklist, cleanup_expired_tokens
 from utils.rate_limit import rate_limit_ip, rate_limit_user
 from utils.email_verification import get_email_verification_crud
 from utils.password_reset import get_password_reset_crud
@@ -494,6 +495,13 @@ async def logout(
         # Revoke refresh token if present
         if refresh_token:
             await revoke_refresh_token(refresh_token)
+
+        # End the access token this request came in with too. Otherwise a copy of it keeps
+        # working until it expires, up to 30 minutes after the user signed out.
+        scheme, _, access_token = request.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() == "bearer" and access_token.strip():
+            await cleanup_expired_tokens(current_user["email"])  # keeps the list short
+            await add_token_to_blacklist(current_user["email"], access_token.strip())
 
         return LogoutResponse(
             message="Successfully logged out",
