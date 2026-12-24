@@ -221,7 +221,9 @@ async def recalculate_spreadsheet(request: Dict[str, Any]):
             if selected_wage is not None and selected_wage > 0:
                 base_wage = selected_wage
             else:
-                base_wage = pos.get(f"wage_{percentile}", 0)
+                # None for a GSA position (priced from its contract rate, not a wage) and for
+                # a percentile BLS has no figure for. Such a position is skipped below.
+                base_wage = pos.get(f"wage_{percentile}") or 0
 
             # Build hours per year (convert to string keys for Calculator)
             hours_per_year = {}

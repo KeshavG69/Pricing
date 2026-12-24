@@ -1572,15 +1572,24 @@ export const usePricingStore = create<PricingState>((set, get) => {
       const id = `pos_${Date.now()}_${Math.random().toString(36).substring(7)}`;
       set((state) => ({
         positions: [...state.positions, { ...position, id }],
+        isDirty: true,
       }));
+      // Update the grid and save from here. Both used to happen only after the recalculate
+      // call succeeded, so when it failed the change was silently lost.
+      performTransformToAdvanced();
       debouncedRecalculate();
+      debouncedAutoSave();
     },
 
     deletePosition: (id) => {
       set((state) => ({
         positions: state.positions.filter((p) => p.id !== id),
+        isDirty: true,
       }));
+      // See addPosition: the grid update and the save must not wait on recalculate.
+      performTransformToAdvanced();
       debouncedRecalculate();
+      debouncedAutoSave();
     },
 
     addSubcontractor: (subcontractor) => {

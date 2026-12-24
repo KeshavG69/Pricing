@@ -77,6 +77,17 @@ async def get_current_user(
     try:
         # Decode JWT token
         payload = decode_jwt(token)
+
+        # Only an access token may sign a request in. A refresh token is signed with the same
+        # key and names the same user, so without this check it works as a login for its whole
+        # 7-day life, even after logout or rotation has revoked it. Access tokens issued before
+        # they carried a type have none, so a missing type is still accepted.
+        if payload.get("type", "access") != "access":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token type"
+            )
+
         email: str = payload.get("sub")
 
         if not email:

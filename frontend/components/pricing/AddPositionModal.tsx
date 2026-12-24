@@ -131,6 +131,15 @@ export const AddPositionModal = ({
         wage_50th: selectedPosition.wage_50th,
         wage_75th: selectedPosition.wage_75th,
         wage_90th: selectedPosition.wage_90th,
+        location_type: selectedPosition.location_type,
+        // A GSA position is priced from its contract rates, not a wage. Without these the
+        // copy has no rate at all and is priced at $0.
+        wage_source: selectedPosition.wage_source,
+        gsa_lcat_id: selectedPosition.gsa_lcat_id,
+        gsa_title: selectedPosition.gsa_title,
+        gsa_rates_by_year: selectedPosition.gsa_rates_by_year,
+        gsa_current_year: selectedPosition.gsa_current_year,
+        gsa_discount_rate: selectedPosition.gsa_discount_rate,
       };
     } else {
       // Create new position with custom rate or default wage data
