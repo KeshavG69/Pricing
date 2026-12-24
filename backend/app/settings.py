@@ -1,9 +1,22 @@
 """Application settings and configuration."""
 
+import os
 from typing import Optional
 
-from pydantic import Field, field_validator
+from urllib.parse import urlparse
+
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
+
+# The value shipped in .env.example. A deployment still using it lets anyone
+# who has read this repository forge a login token for any user.
+PLACEHOLDER_SECRET_KEY = "your-secret-key-change-this-in-production"
+
+# HS512 (HMAC-SHA-512) is the JWT algorithm; see auth/jwt_tokens.py. Its key
+# must be at least as long as the hash output: 512 bits = 64 bytes.
+MIN_SECRET_KEY_BYTES = 64
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
 
 class Settings(BaseSettings):
@@ -56,9 +69,12 @@ class Settings(BaseSettings):
     SAMGOV_API_KEY: str = ""
 
     # ── Authentication / JWT ─────────────────────────────────────────────
-    # In production, use a secure random key
-    SECRET_KEY: str = "your-secret-key-change-this-in-production"
-    ALGORITHM: str = "HS256"
+    # Signs every login token (HS512). Deployed environments refuse to start
+    # unless this is a random value of at least 64 bytes. Generate one with:
+    #   python -c "import secrets; print(secrets.token_urlsafe(64))"
+    # The algorithm is fixed in code (auth/jwt_tokens.py); an ALGORITHM env
+    # var left over from older configs is ignored.
+    SECRET_KEY: str = PLACEHOLDER_SECRET_KEY
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
@@ -124,6 +140,61 @@ class Settings(BaseSettings):
     def _empty_cookie_domain_to_none(cls, v):
         # Treat an empty COOKIE_DOMAIN env value as "current domain"
         return v or None
+
+    @property
+    def IS_DEPLOYED(self) -> bool:
+        """
+        True anywhere except a developer's machine.
+
+        Not just ENVIRONMENT == "production": a deployment that forgot to set
+        ENVIRONMENT still serves a real frontend URL, and must still get the
+        startup security checks below.
+        """
+        if self.ENVIRONMENT != "development":
+            return True
+        host = (urlparse(self.FRONTEND_URL).hostname or "").lower()
+        return host not in _LOCAL_HOSTS
+
+    @model_validator(mode="after")
+    def _refuse_insecure_deployed_config(self):
+        """
+        Stop a deployed server (API or Celery worker) from starting with
+        security settings that are only acceptable on a laptop. Values are
+        never included in the message.
+        """
+        problems = []
+        key_bytes = len(self.SECRET_KEY.encode("utf-8"))
+        if self.SECRET_KEY == PLACEHOLDER_SECRET_KEY:
+            problems.append("SECRET_KEY is the placeholder from .env.example")
+        elif key_bytes < MIN_SECRET_KEY_BYTES:
+            problems.append(
+                f"SECRET_KEY is {key_bytes} bytes; HS512 needs at least "
+                f"{MIN_SECRET_KEY_BYTES}"
+            )
+        # client/llama_client.py reads this from the process environment (not
+        # .env) to turn off TLS certificate checks; never allowed when deployed.
+        if os.environ.get("DISABLE_SSL_VERIFY", "false").lower() == "true":
+            problems.append("DISABLE_SSL_VERIFY is true")
+
+        if not problems:
+            return self
+        fix = (
+            'Generate a key with: python -c "import secrets; '
+            'print(secrets.token_urlsafe(64))"'
+        )
+        if self.IS_DEPLOYED:
+            # RuntimeError, not ValueError: pydantic wraps a ValueError in a
+            # ValidationError that prints every settings value, API keys included.
+            raise RuntimeError(
+                "Refusing to start with insecure settings: "
+                + "; ".join(problems) + ". " + fix
+            )
+        import logging
+        logging.getLogger(__name__).warning(
+            "Insecure settings (allowed only in local development): %s. %s",
+            "; ".join(problems), fix,
+        )
+        return self
 
     @property
     def COOKIE_SECURE(self) -> bool:

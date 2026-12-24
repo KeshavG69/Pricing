@@ -6,7 +6,8 @@ Provides JWT token validation and role-based access control.
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from bson import ObjectId
-from jose import jwt, JWTError
+from jose import JWTError, ExpiredSignatureError
+from auth.jwt_tokens import decode_jwt
 from typing import Optional
 from app.settings import settings
 from auth.database import get_mongodb_client
@@ -38,7 +39,7 @@ async def get_current_user(
 
     try:
         # Decode JWT token
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = decode_jwt(token)
         email: str = payload.get("sub")
 
         if not email:
@@ -124,7 +125,7 @@ async def get_current_user(
 
         return user
 
-    except jwt.ExpiredSignatureError:
+    except ExpiredSignatureError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token has expired"
