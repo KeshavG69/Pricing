@@ -84,7 +84,10 @@ export default function TopNavBar({ user, onMobileSidebarToggle }: TopNavBarProp
 
   return (
     <header className="fixed top-0 left-0 right-0 h-16 bg-card/95 backdrop-blur-md border-b border-border z-50 transition-all duration-300 animate-slide-down">
-      <div className="h-full px-4 sm:px-6 grid grid-cols-3 items-center">
+      {/* Side columns are only as wide as their content. With three equal columns the nav, which
+          is wider than a third, ran underneath the right column and its last items (Organization)
+          could not be clicked. */}
+      <div className="h-full px-4 sm:px-6 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2 items-center">
         {/* Left: Mobile sidebar toggle + Logo */}
         <div className="flex items-center gap-3">
           {/* Mobile sidebar toggle */}
@@ -118,14 +121,14 @@ export default function TopNavBar({ user, onMobileSidebarToggle }: TopNavBarProp
             const isActive = pathname === item.href;
             const Icon = item.icon;
             return (
-              <Link key={item.href} href={item.href}>
+              <Link key={item.href} href={item.href} title={item.label}>
                 <div
                   data-tour={
                     item.href === '/dashboard/company-repository' ? 'company-repository' :
                     item.href === '/dashboard/proposals' ? 'proposals-tab' :
                     undefined
                   }
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all duration-300 hover:scale-105 active:scale-95 ${
+                  className={`flex items-center gap-2 px-3 py-2 rounded-lg transition-all duration-300 hover:scale-105 active:scale-95 ${
                     isActive
                       ? 'bg-primary/10 text-primary font-bold shadow-sm'
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted/50 font-semibold'
@@ -133,7 +136,7 @@ export default function TopNavBar({ user, onMobileSidebarToggle }: TopNavBarProp
                   style={{ animationDelay: `${index * 50}ms` }}
                 >
                   <Icon className={`w-5 h-5 shrink-0 transition-transform duration-200 ${isActive ? 'scale-110' : ''}`} />
-                  <span className="text-sm hidden sm:inline whitespace-nowrap">{item.label}</span>
+                  <span className="text-sm hidden xl:inline whitespace-nowrap">{item.label}</span>
                 </div>
               </Link>
             );
@@ -148,10 +151,10 @@ export default function TopNavBar({ user, onMobileSidebarToggle }: TopNavBarProp
                   const isActive = pathname === item.href;
                   const Icon = item.icon;
                   return (
-                    <Link key={item.href} href={item.href}>
+                    <Link key={item.href} href={item.href} title={item.label}>
                       <div
                         data-tour={item.label === 'Organization' ? 'organization-link' : undefined}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all duration-300 hover:scale-105 active:scale-95 ${
+                        className={`flex items-center gap-2 px-3 py-2 rounded-lg transition-all duration-300 hover:scale-105 active:scale-95 ${
                           isActive
                             ? 'bg-primary/10 text-primary font-bold shadow-sm'
                             : 'text-muted-foreground hover:text-foreground hover:bg-muted/50 font-semibold'
@@ -159,7 +162,7 @@ export default function TopNavBar({ user, onMobileSidebarToggle }: TopNavBarProp
                         style={{ animationDelay: `${(index + 3) * 50}ms` }}
                       >
                         <Icon className={`w-5 h-5 shrink-0 transition-transform duration-200 ${isActive ? 'scale-110' : ''}`} />
-                        <span className="text-sm whitespace-nowrap">{item.label}</span>
+                        <span className="text-sm hidden xl:inline whitespace-nowrap">{item.label}</span>
                       </div>
                     </Link>
                   );
@@ -216,7 +219,7 @@ export default function TopNavBar({ user, onMobileSidebarToggle }: TopNavBarProp
             <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center border border-border text-primary font-semibold text-sm transition-all duration-300 group-hover:scale-110 group-hover:shadow-md">
               {user.firstName[0]}{user.lastName[0]}
             </div>
-            <div className="hidden md:block text-left">
+            <div className="hidden 2xl:block text-left">
               <div className="flex items-center gap-2">
                 <p className="text-sm font-medium text-foreground truncate max-w-32">
                   {user.firstName} {user.lastName}
