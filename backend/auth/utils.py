@@ -31,7 +31,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     else:
         expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "type": "access"})
     encoded_jwt = encode_jwt(to_encode)
     return encoded_jwt
 
@@ -40,6 +40,8 @@ async def verify_token(token: str) -> Optional[TokenData]:
     """Verify JWT token and return token data (async)"""
     try:
         payload = decode_jwt(token)
+        if payload.get("type", "access") != "access":
+            return None  # a refresh token is not a login
         email: str = payload.get("sub")
         if email is None:
             return None
