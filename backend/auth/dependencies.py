@@ -3,7 +3,7 @@ Authentication dependencies for FastAPI endpoints.
 Provides JWT token validation and role-based access control.
 """
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from bson import ObjectId
 from jose import JWTError, ExpiredSignatureError
@@ -11,12 +11,44 @@ from auth.jwt_tokens import decode_jwt
 from typing import Optional
 from app.settings import settings
 from auth.database import get_mongodb_client
+from auth import api_keys
 
 
 security = HTTPBearer()
 
 
+def _user_for_api_key(token: str, request: Request) -> dict:
+    """The user an API key acts for, in the ONE organization the key belongs to.
+
+    Kept apart from the login path on purpose: a key's organization comes from the key, so this
+    never reads or rewrites the user's current_organization_id (the workspace they have open in
+    the browser), and a key reaches only the routes in api_keys.ALLOWED.
+    """
+    denied = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked API key")
+    key = api_keys.resolve(token)
+    if not key:
+        raise denied
+    if not api_keys.allowed(request.method, request.url.path):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This API key cannot be used for that. Sign in to PriceIQ instead.")
+    user = get_mongodb_client().get_users_collection().find_one({"_id": key["user_id"]})
+    if not user or user.get("status") == "deleted":
+        raise denied
+    member = next((o for o in user.get("organizations", [])
+                   if o["organization_id"] == key["organization_id"]), None)
+    if not member or member.get("status") != "active":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This API key's owner is no longer an active member of its organization.")
+    user["organization_id"] = key["organization_id"]
+    user["role"] = member["role"]
+    user["status"] = member["status"]
+    user["needs_terms_acceptance"] = user.get("terms_accepted_version") != settings.CURRENT_TERMS_VERSION
+    user["via_api_key"] = str(key["_id"])
+    return user
+
+
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ) -> dict:
     """
@@ -36,6 +68,11 @@ async def get_current_user(
         HTTPException 403: If account is suspended
     """
     token = credentials.credentials
+
+    # An API key (another application acting for a user). Outside the try below, which turns
+    # every error into a 401: a key used on a route it may not reach must stay a 403.
+    if api_keys.is_api_key(token):
+        return _user_for_api_key(token, request)
 
     try:
         # Decode JWT token

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pathlib import Path
 
 from auth.dependencies import get_current_user
-from routers import pricing, auth, excel_export, proposals, organizations, invitations, workspace, soc, company_repository, billing, stripe_webhooks, terms, help_center, users, contact, pricing_chat, capability_builder, admin
+from routers import pricing, auth, excel_export, proposals, organizations, invitations, workspace, soc, company_repository, billing, stripe_webhooks, terms, help_center, users, contact, pricing_chat, capability_builder, admin, api_keys
 from app.settings import settings
 
 FRONTEND_URL = settings.FRONTEND_URL
@@ -86,6 +86,7 @@ app.include_router(help_center.router, tags=["help-center"])
 app.include_router(pricing_chat.router, tags=["pricing-chat"])
 app.include_router(contact.router, tags=["contact"])
 app.include_router(capability_builder.router, prefix="/api/capability-builder", tags=["capability-builder"])
+app.include_router(api_keys.router, tags=["api-keys"])
 app.include_router(admin.router)
 
 # Serve static files (admin dashboard HTML etc.)
