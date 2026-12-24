@@ -78,6 +78,20 @@ async def generate_excel_from_proposal(
         if proposal.get('billing_status') in ('unpaid', 'failed'):
             raise HTTPException(status_code=402, detail="Payment required before this proposal can be exported")
 
+        # The workbook is part of advanced analysis. The browser only shows Export after it, but
+        # this route itself never checked, so a direct request (an API key) got the workbook for
+        # the basic price alone. Unlocked by what makes the browser show the proposal as
+        # advanced (the advanced_mode flag, set when advanced analysis is bought or by the free
+        # first proposal; subcontractors set up on it), or by an advanced charge on record. The
+        # same rule as the page, so nobody who can export there is refused here; a fresh upload
+        # has none of these.
+        from utils.billing_crud import get_billing_crud
+        _sd = proposal.get('spreadsheet_data') or {}
+        if not (_sd.get('advanced_mode') or _sd.get('subcontractor_configured') or _sd.get('subcontractors')
+                or get_billing_crud().is_proposal_charged(proposal_id, "advanced")):
+            raise HTTPException(status_code=402,
+                                detail="Advanced analysis is needed before this proposal's workbook can be exported.")
+
         # Extract spreadsheet data
         spreadsheet_data = proposal.get('spreadsheet_data', {})
 

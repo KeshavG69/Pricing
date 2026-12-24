@@ -270,6 +270,9 @@ async def get_billing_status(current_user: dict = Depends(get_current_user)):
         "proposal_count": proposal_count,
         # What the next proposal will cost, so a connected application can say so before it uploads.
         "basic_price_cents": stripe_service.get_price(ChargeType.BASIC),
+        # Advanced analysis is what unlocks the Excel workbook, so an application that wants
+        # the workbook pays both.
+        "advanced_price_cents": stripe_service.get_price(ChargeType.ADVANCED),
     }
 
 
@@ -438,10 +441,14 @@ async def charge_for_proposal(data: ChargeRequest, current_user: dict = Depends(
                 {"_id": ObjectId(billing_id)},
                 {"$set": {"status": "failed", "error_message": result.get("error"), "updated_at": now}}
             ),
+            # billing_status is the BASIC charge's state: it decides whether the price and the
+            # proposal can be read at all. A failed advanced charge must not flip it to
+            # "failed", or a paid-for basic result becomes unreadable until someone repairs it.
             asyncio.to_thread(
                 proposal_crud.collection.update_one,
                 {"_id": ObjectId(data.proposal_id)},
-                {"$set": {"billing_status": "failed", "updated_at": now}}
+                {"$set": ({"billing_status": "failed", "updated_at": now}
+                          if charge_type == ChargeType.BASIC else {"updated_at": now})}
             )
         )
 
